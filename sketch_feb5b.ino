@@ -2315,6 +2315,15 @@ void updateEnemies() {
     enemiesDF[i].x = constrain(enemiesDF[i].x, 8, SCREEN_WIDTH - DUNGEON_ENEMY_SIZE - 8);
     enemiesDF[i].y = constrain(enemiesDF[i].y, 22, SCREEN_HEIGHT - DUNGEON_ENEMY_SIZE - 8);
 
+    // 🧱 Kolízia nepriateľa so stenami - vráť ho späť
+    if (checkWallCollision(enemiesDF[i].x, enemiesDF[i].y, DUNGEON_ENEMY_SIZE, DUNGEON_ENEMY_SIZE)) {
+      if (abs(dx) > abs(dy)) {
+        enemiesDF[i].x -= (dx > 0) ? 1 : -1;
+      } else {
+        enemiesDF[i].y -= (dy > 0) ? 1 : -1;
+      }
+    }
+
     drawEnemyDF(i);
   }
 }
