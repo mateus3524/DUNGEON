@@ -4578,6 +4578,7 @@ void runSecretLevel() {
   drawTrader();
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
   
   // Tajný text
   tft.setTextColor(TFT_MAGENTA);
