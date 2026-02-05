@@ -184,6 +184,16 @@ struct TraderDF {
   bool transformed;  // pre tajného tradera - či sa už premenil
 };
 
+// Steny pre dungeon - Pokémon štýl
+struct WallDF {
+  int x, y;
+  int w, h;
+  bool active;
+};
+
+#define MAX_DUNGEON_WALLS 12
+WallDF wallsDF[MAX_DUNGEON_WALLS];
+
 //KONSTANTY PRE ZVUK
 const int clickPin = 32;
 unsigned long poslednaKontrolaHlasitosti = 0;
@@ -278,33 +288,6 @@ bool checkCollision(int x1, int y1, int w1, int h1,
   return (x1 < x2 + w2 && x1 + w1 > x2 && y1 < y2 + h2 && y1 + h1 > y2);
 }
 
-// ----- DINO RUNNER (FLAPPY LOGIKA) -----
-#define DINO_SKY 0xC618
-#define DINO_GREEN 0xF800
-#define DINO_GROUND 0x8410
-#define OBSTACLE_RED  0x07E0
-
-int dinoX = 100;
-int dinoY = 252;           // OPRAVENÉ - bližšie k zemi!
-int lastDinoY = 252;       // OPRAVENÉ
-float dinoVel = 0;
-int dinoScore = 0;
-bool dinoGameOver = false;
-int dinoSpeed = 5;
-
-#define MAX_OBSTACLES 2
-int obstacleX[MAX_OBSTACLES];
-int obstacleType[MAX_OBSTACLES];
-int obstacleGapY[MAX_OBSTACLES];
-
-#define OBSTACLE_WIDTH 30
-#define GROUND_Y 280           // Čiara zeme
-#define DINO_GROUND_Y 252      // OPRAVENÉ - dino priamo nad zemou!
-
-#define MAX_CLOUDS 3
-int cloudX[MAX_CLOUDS];
-int cloudY[MAX_CLOUDS];
-
 // MENU
 const char* menuItems[] = { "Play Snake", "Play Mario", "Play Dino", "Play Flappy", "Play Dungeon" };
 const int numItems = sizeof(menuItems) / sizeof(menuItems[0]);
@@ -335,18 +318,17 @@ void waitForButtonRelease() {
   }
 }
 
-#define MENU_ITEM_COUNT 7
+#define MENU_ITEM_COUNT 6
 int selectedMenu = 0;         // aktuálne vybratá položka v hlavnom menu
 int menuScroll = 0;           // posun zobrazeného menu
 const int VISIBLE_ITEMS = 4;  // koľko položiek naraz sa zobrazuje
 
 const char* gameTitles[MENU_ITEM_COUNT] = {
   "Snake",
-  "Dino",
-  "Tetris",  // Mario nahradený Tetrisom
+  "Dino",  // runTRexGame (predtým T-Rex Runner)
+  "Tetris",
   "Flappy Bird",
   "Dungeon",
-  "T-Rex Runner",
   "Settings"
 };
 int volumeLevel = 15;  // pre DFPlayer
@@ -585,34 +567,7 @@ case 3:
         break;
       }
 
-
     case 5:
-      {  // 🦖 T-REX RUNNER (Classic Chrome Dino)
-        tft.fillRect(x, y, w, h, TFT_WHITE);
-        tft.setTextColor(TFT_BLACK);
-        tft.setTextSize(2);
-        tft.drawString("T-REX", x + 60, y + 10);
-        
-        // Simple T-Rex silhouette
-        int tx = x + 40, ty = y + 90;
-        tft.fillRect(tx, ty, 20, 30, tft.color565(83, 83, 83)); // Body
-        tft.fillRect(tx + 5, ty - 15, 15, 15, tft.color565(83, 83, 83)); // Head
-        tft.fillRect(tx + 3, ty + 30, 7, 15, tft.color565(83, 83, 83)); // Left leg
-        tft.fillRect(tx + 13, ty + 30, 7, 15, tft.color565(83, 83, 83)); // Right leg
-        
-        // Ground line
-        tft.drawFastHLine(x + 10, y + h - 35, w - 20, TFT_BLACK);
-        
-        // Cactus obstacle
-        int cx = x + 120, cy = y + h - 60;
-        tft.fillRect(cx, cy, 15, 25, TFT_DARKGREEN);
-        tft.fillRect(cx - 5, cy + 8, 8, 10, TFT_DARKGREEN); // Left arm
-        tft.fillRect(cx + 12, cy + 10, 8, 8, TFT_DARKGREEN); // Right arm
-        
-        break;
-      }
-
-    case 6:
       {  // ⚙️ SETTINGS (Statický dizajn)
         tft.fillRect(x, y, w, h, tft.color565(20, 20, 20));
         tft.setTextColor(TFT_WHITE);
@@ -868,12 +823,11 @@ void menuLoop() {
 
       switch (selectedMenu) {
         case 0: runSnakeGame(); break;
-        case 1: runDinoGame(); break;
+        case 1: runTRexGame(); break;  // Dino (predtým T-Rex Runner)
         case 2: runTetrisGame(); break;
         case 3: runFlappyGame(); break;
         case 4: runDungeonGame(); break;
-        case 5: runTRexGame(); break;
-        case 6: showSettingsMenu(); break;
+        case 5: showSettingsMenu(); break;
       }
 
       drawMainMenu();  // obnoví menu po návrate z hry
@@ -1696,351 +1650,6 @@ void runTetrisGame() {
 }
 
 // =========================================================
-// ----- DINO RUNNER (PRESNE FLAPPY LOGIKA) -----
-// =========================================================
-
-void drawDinoHUD() {
-  tft.fillRect(0, 0, 160, 30, TFT_WHITE);
-  tft.drawRect(0, 0, 160, 30, TFT_BLACK);
-  tft.setTextColor(TFT_BLACK);
-  tft.setTextSize(2);
-  tft.setCursor(8, 7);
-  tft.printf("Score: %d", dinoScore);
-}
-
-
-void drawDino(int yPos) {
-  // JEDNODUCHÉ VYMAZÁVANIE - celý obdĺžnik!
-  // Vymaž starú pozíciu (väčší box)
-  tft.fillRect(dinoX - 10, lastDinoY - 10, 32, 42, DINO_SKY);
-
-  // NAKRESLI DINO na novej pozícii
-  // Telo
-  tft.fillRect(dinoX, yPos, 16, 18, DINO_GREEN);
-  tft.drawRect(dinoX, yPos, 16, 18, TFT_BLACK);
-  
-  // Hlava
-  tft.fillRect(dinoX + 12, yPos - 6, 10, 10, DINO_GREEN);
-  tft.drawRect(dinoX + 12, yPos - 6, 10, 10, TFT_BLACK);
-  
-  // Oko
-  tft.fillRect(dinoX + 18, yPos - 3, 2, 2, TFT_BLACK);
-  
-  // Chvost
-  tft.fillRect(dinoX - 7, yPos + 7, 8, 6, DINO_GREEN);
-  
-  // Nohy (animované len na zemi)
-  if (yPos >= DINO_GROUND_Y - 2) {
-    int leg = (millis() / 120) % 2;
-    tft.fillRect(dinoX + 2 + leg * 2, yPos + 18, 4, 10, DINO_GREEN);
-    tft.fillRect(dinoX + 10 - leg * 2, yPos + 18, 4, 10, DINO_GREEN);
-  } else {
-    // Vo vzduchu
-    tft.fillRect(dinoX + 3, yPos + 18, 4, 8, DINO_GREEN);
-    tft.fillRect(dinoX + 9, yPos + 18, 4, 8, DINO_GREEN);
-  }
-}
-void clearDino(int yPos) {
-  // Prázdna ako vo Flappy - vymazávanie je v drawDino
-}
-
-void drawObstacle(int i) {
-  if (obstacleX[i] < -OBSTACLE_WIDTH || obstacleX[i] > SCREEN_WIDTH) return;
-  
-  int x = obstacleX[i];
-  
-  if (obstacleType[i] == 0) {
-    // ===== MALÝ KAKTUS 🌵 =====
-    // Hlavný kmeň (stred)
-    tft.fillRect(x + 10, GROUND_Y - 40, 10, 40, OBSTACLE_RED);
-    tft.drawRect(x + 10, GROUND_Y - 40, 10, 40, TFT_BLACK);
-    
-    // Ľavá ruka (vetva) - ide hore
-    tft.fillRect(x + 4, GROUND_Y - 28, 6, 16, OBSTACLE_RED);  // Zvislá časť
-    tft.fillRect(x + 4, GROUND_Y - 28, 7, 6, OBSTACLE_RED);   // Horizontálna časť
-    tft.drawRect(x + 4, GROUND_Y - 28, 6, 16, TFT_BLACK);
-    
-    // Pravá ruka (vetva) - ide hore
-    tft.fillRect(x + 20, GROUND_Y - 22, 6, 14, OBSTACLE_RED);  // Zvislá časť
-    tft.fillRect(x + 19, GROUND_Y - 22, 7, 6, OBSTACLE_RED);   // Horizontálna časť
-    tft.drawRect(x + 20, GROUND_Y - 22, 6, 14, TFT_BLACK);
-    
-  } else if (obstacleType[i] == 1) {
-    // ===== VEĽKÝ KAKTUS 🌵 =====
-    // Hlavný kmeň (stred) - vyšší a širší
-    tft.fillRect(x + 10, GROUND_Y - 65, 14, 65, OBSTACLE_RED);
-    tft.drawRect(x + 10, GROUND_Y - 65, 14, 65, TFT_BLACK);
-    
-    // Ľavá ruka DOLNÁ
-    tft.fillRect(x + 2, GROUND_Y - 42, 8, 22, OBSTACLE_RED);   // Zvislá časť
-    tft.fillRect(x + 2, GROUND_Y - 42, 9, 8, OBSTACLE_RED);    // Horizontálna časť
-    tft.drawRect(x + 2, GROUND_Y - 42, 8, 22, TFT_BLACK);
-    
-    // Ľavá ruka HORNÁ
-    tft.fillRect(x + 4, GROUND_Y - 58, 6, 18, OBSTACLE_RED);   // Zvislá časť
-    tft.fillRect(x + 4, GROUND_Y - 58, 7, 6, OBSTACLE_RED);    // Horizontálna časť
-    tft.drawRect(x + 4, GROUND_Y - 58, 6, 18, TFT_BLACK);
-    
-    // Pravá ruka DOLNÁ
-    tft.fillRect(x + 24, GROUND_Y - 38, 8, 20, OBSTACLE_RED);  // Zvislá časť
-    tft.fillRect(x + 23, GROUND_Y - 38, 9, 8, OBSTACLE_RED);   // Horizontálna časť
-    tft.drawRect(x + 24, GROUND_Y - 38, 8, 20, TFT_BLACK);
-    
-    // Pravá ruka HORNÁ
-    tft.fillRect(x + 24, GROUND_Y - 54, 6, 16, OBSTACLE_RED);  // Zvislá časť
-    tft.fillRect(x + 23, GROUND_Y - 54, 7, 6, OBSTACLE_RED);   // Horizontálna časť
-    tft.drawRect(x + 24, GROUND_Y - 54, 6, 16, TFT_BLACK);
-    
-  } else {
-    // ===== VTÁK (zostáva rovnaký) =====
-    int birdY = obstacleGapY[i];
-    tft.fillRect(x + 6, birdY, 18, 10, OBSTACLE_RED);
-    tft.drawRect(x + 6, birdY, 18, 10, TFT_BLACK);
-    
-    // Krídla
-    int wing = (millis() / 100) % 2;
-    if (wing == 0) {
-      tft.fillRect(x, birdY + 2, 8, 3, OBSTACLE_RED);
-      tft.fillRect(x + 22, birdY + 2, 8, 3, OBSTACLE_RED);
-    } else {
-      tft.fillRect(x + 2, birdY + 5, 6, 3, OBSTACLE_RED);
-      tft.fillRect(x + 22, birdY + 5, 6, 3, OBSTACLE_RED);
-    }
-  }
-}
-
-void eraseObstacle(int i) {
-  // Vymaž za prekážkou ako vo Flappy
-  tft.fillRect(obstacleX[i] + OBSTACLE_WIDTH, 0, dinoSpeed + 4, GROUND_Y, DINO_SKY);
-}
-
-bool checkObstacleCollision(int i) {
-  if (dinoX + 15 > obstacleX[i] && dinoX < obstacleX[i] + OBSTACLE_WIDTH) {
-    if (obstacleType[i] == 0) {
-      // Malý kaktus
-      if (dinoY + 20 > GROUND_Y - 40) return true;
-    } else if (obstacleType[i] == 1) {
-      // Veľký kaktus
-      if (dinoY + 20 > GROUND_Y - 65) return true;
-    } else {
-      // Vták
-      if (dinoY < obstacleGapY[i] + 12 && dinoY + 20 > obstacleGapY[i]) return true;
-    }
-  }
-  return false;
-}
-
-void drawGround() {
-  tft.fillRect(0, GROUND_Y, SCREEN_WIDTH, SCREEN_HEIGHT - GROUND_Y, DINO_GROUND);
-  tft.drawFastHLine(0, GROUND_Y, SCREEN_WIDTH, TFT_BLACK);
-  tft.drawFastHLine(0, GROUND_Y + 1, SCREEN_WIDTH, TFT_BLACK);
-}
-
-void drawCloud(int x, int y, int size) {
-  // Nakresli jednoduchý mrak
-  tft.fillCircle(x, y, 8, TFT_WHITE);
-  tft.fillCircle(x + 14, y - 2, 9, TFT_WHITE);
-  tft.fillCircle(x + 26, y, 8, TFT_WHITE);
-}
-
-void drawClouds() {
-  for (int i = 0; i < MAX_CLOUDS; i++) {
-    if (cloudX[i] > -50 && cloudX[i] < SCREEN_WIDTH + 10) {
-      drawCloud(cloudX[i], cloudY[i], 30);
-    }
-  }
-}
-
-void resetDinoGame() {
-  dinoX = 100;
-  dinoY = DINO_GROUND_Y;     // = 252
-  lastDinoY = DINO_GROUND_Y; // = 252
-  dinoVel = 0;
-  dinoScore = 0;
-  dinoGameOver = false;
-  dinoSpeed = 5;
-  
-  for (int i = 0; i < MAX_OBSTACLES; i++) {
-    obstacleX[i] = SCREEN_WIDTH + (i * 240);
-    obstacleType[i] = random(0, 3);
-    obstacleGapY[i] = random(180, 220);
-  }
-  
-  for (int i = 0; i < MAX_CLOUDS; i++) {
-    cloudX[i] = random(0, SCREEN_WIDTH);
-    cloudY[i] = random(40, 120);
-  }
-}
-
-void runDinoGame() {
-  // 1. MENU
-  tft.fillScreen(DINO_SKY);
-  tft.fillRoundRect(80, 60, 320, 200, 15, TFT_WHITE);
-  tft.drawRoundRect(80, 60, 320, 200, 15, TFT_BLACK);
-  
-  tft.setTextColor(TFT_BLACK);
-  tft.setTextSize(3);
-  tft.setCursor(120, 80);
-  tft.print("DINO RUN");
-
-  tft.setTextSize(2);
-  tft.fillCircle(140, 140, 12, TFT_RED);
-  tft.drawCircle(140, 140, 12, TFT_BLACK);
-  tft.setCursor(170, 133);
-  tft.print("START (RED)");
-
-  tft.fillCircle(140, 190, 12, TFT_BLUE);
-  tft.drawCircle(140, 190, 12, TFT_BLACK);
-  tft.setCursor(170, 183);
-  tft.print("JUMP (BLUE)");
-  
-  tft.setTextSize(1);
-  tft.setCursor(140, 215);
-  tft.print("Drz dlhsie = vyssi skok");
-
-  while (digitalRead(btnSelect) != LOW) {
-    volumeLevel = map(analogRead(35), 0, 4095, 0, 30);
-    if (dfReady) myDFPlayer.volume(volumeLevel);
-    delay(10);
-  }
-  
-  waitForButtonRelease();  // Počkaj na pustenie
-
-  // 2. SETUP
-  resetDinoGame();
-  tft.fillScreen(DINO_SKY);
-  
-  // Nakresli počiatočnú scén
-    for (int i = 0; i < MAX_CLOUDS; i++) {
-  cloudX[i] = random(0, SCREEN_WIDTH);
-  cloudY[i] = random(40, 120);
-
-  }
-  drawGround();
-  for (int i = 0; i < MAX_OBSTACLES; i++) drawObstacle(i);
-  drawDino(dinoY);
-  drawDinoHUD();
-
-  // 3. COUNTDOWN
-  tft.setTextSize(9);
-  for (int i = 3; i > 0; i--) {
-    tft.setTextColor(TFT_BLACK);
-    tft.setCursor(220, 130);
-    tft.print(i);
-    delay(1000);
-    tft.fillRect(210, 120, 80, 100, DINO_SKY);
-    drawDino(dinoY);
-  }
-
-  // 4. HERNÁ SLUČKA
-  unsigned long lastFrame = 0;
-  bool wasOnGround = true;
-  bool jumpPressed = false;
-  
-  while (!dinoGameOver) {
-    unsigned long now = millis();
-    if (now - lastFrame < 25) continue;
-    lastFrame = now;
-
-    // Volume
-    int currentVol = map(analogRead(35), 0, 4095, 0, 30);
-    if (abs(currentVol - volumeLevel) > 1) {
-      volumeLevel = currentVol;
-      if (dfReady) myDFPlayer.volume(volumeLevel);
-    }
-
-    // FYZIKA
-    dinoVel += 1.4;
-    dinoY += (int)dinoVel;
-
-    // Kontrola či je na zemi
-    bool onGround = (dinoY >= DINO_GROUND_Y);
-    
-    if (onGround) {
-      dinoY = DINO_GROUND_Y;
-      dinoVel = 0;
-      wasOnGround = true;
-      jumpPressed = false;  // Reset
-    }
-    
-    if (dinoY < 10) dinoGameOver = true;
-
-    // ===== SKOK S DRŽANÍM =====
-    bool buttonDown = (digitalRead(btnJump) == LOW);
-    
-    if (buttonDown && wasOnGround && !jumpPressed) {
-      // PRÁVE STLAČENÉ - OKAMŽITÝ SKOK!
-      dinoVel = -15;  // ZMENENÉ z -17 na -15
-      jumpPressed = true;
-      wasOnGround = false;
-      
-    } else if (buttonDown && jumpPressed && dinoVel < 0) {
-      // DRŽÍ TLAČIDLO POČAS SKOKU - POWER UP!
-      if (dinoVel > -17) {  // ZMENENÉ z -21 na -17
-        dinoVel -= 0.6;  // Postupne zvyšuj až na -17
-      }
-    }
-
-    // Oblaky
-    for (int i = 0; i < MAX_CLOUDS; i++) {
-      tft.fillRect(cloudX[i], cloudY[i] - 12, 42, 24, DINO_SKY);
-      
-      cloudX[i] -= dinoSpeed * 0.5;
-      
-      if (cloudX[i] < -50) {
-        cloudX[i] = SCREEN_WIDTH + random(30, 100);
-        cloudY[i] = random(40, 120);
-      }
-    }
-    drawClouds();
-
-// ===== PREKÁŽKY - OPTIMALIZOVANÉ MAZANIE =====
-    for (int i = 0; i < MAX_OBSTACLES; i++) {
-      // 1. VYMA�� LEN PÁSIK za prekážkou (tam kde už nie je)
-      tft.fillRect(obstacleX[i] + OBSTACLE_WIDTH - 2, 0, dinoSpeed + 6, GROUND_Y, DINO_SKY);
-      
-      // 2. POSUŇ prekážku
-      obstacleX[i] -= dinoSpeed;
-
-      // 3. Ak vyšla mimo, resetuj
-      if (obstacleX[i] + OBSTACLE_WIDTH < 0) {
-        obstacleX[i] = SCREEN_WIDTH + random(10, 50);
-        obstacleType[i] = random(0, 3);
-        obstacleGapY[i] = random(180, 220);
-        dinoScore++;
-        if (dinoScore % 5 == 0 && dinoSpeed < 10) dinoSpeed++;
-      }
-
-      // 4. NAKRESLI na novej pozícii
-      drawObstacle(i);
-      
-      // 5. Kolízia
-      if (checkObstacleCollision(i)) dinoGameOver = true;
-    }
-    drawGround();
-    drawDino(dinoY);
-    drawDinoHUD();
-    lastDinoY = dinoY;
-  }
-
-  // 5. GAME OVER (zostáva rovnaký)
-  tft.fillScreen(TFT_RED);
-  delay(150);
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(5);
-  tft.setCursor(110, 130);
-  tft.print("GAME OVER");
-  
-  tft.setTextSize(3);
-  tft.setCursor(130, 200);
-  tft.print("Score: ");
-  tft.print(dinoScore);
-  
-  delay(2500);
-  waitForButtonRelease();
-}
-// =========================================================
 // ----- FLAPPY BIRD PROFESSIONAL (ULTRA STABLE) -----
 // =========================================================
 
@@ -2371,15 +1980,49 @@ void checkPlayerTrapContact() {
 void drawEnemyDFSprite(int i) {
   if (!enemiesDF[i].alive) return;
   
-  // Telo (tmavšie, strašidelnejšie)
+  // Farba podľa levelu - Pokémon štýl
+  uint16_t headCol = COLOR_GOBLIN_GREEN;  // default
   uint16_t bodyCol = TFT_DARKGREY;
-  if (enemiesDF[i].attackDamage >= 2) bodyCol = COLOR_DARK_RED;
+  
+  switch (currentDungeonLevel) {
+    case 1:  // Level 1 - zelená
+      headCol = COLOR_GOBLIN_GREEN;
+      bodyCol = tft.color565(0, 100, 0);
+      break;
+    case 2:  // Level 2 - modrá
+      headCol = tft.color565(0, 100, 200);
+      bodyCol = tft.color565(0, 50, 150);
+      break;
+    case 3:  // Level 3 - oranžová
+      headCol = tft.color565(255, 140, 0);
+      bodyCol = tft.color565(200, 80, 0);
+      break;
+    case 4:  // Level 4 - červená
+      headCol = TFT_RED;
+      bodyCol = COLOR_DARK_RED;
+      break;
+    case 5:  // Level 5 - fialová
+      headCol = TFT_MAGENTA;
+      bodyCol = tft.color565(128, 0, 128);
+      break;
+    case 6:  // Level 6 (boss) - čierna/tmavá
+      headCol = tft.color565(40, 40, 40);
+      bodyCol = TFT_BLACK;
+      break;
+  }
+  
+  // Silnejší nepriateľ - tmavšie telo
+  if (enemiesDF[i].attackDamage >= 2) {
+    bodyCol = (bodyCol >> 1) & 0x7BEF;  // Stmav farbu
+  }
+  
+  // Telo
   tft.fillRect(enemiesDF[i].x + 4, enemiesDF[i].y + 2, 8, 10, bodyCol);
-  // Hlava (zelená pre goblin efekt)
-  tft.fillRect(enemiesDF[i].x + 5, enemiesDF[i].y, 6, 4, COLOR_GOBLIN_GREEN);
+  // Hlava
+  tft.fillRect(enemiesDF[i].x + 5, enemiesDF[i].y, 6, 4, headCol);
   // Nohy
-  tft.fillRect(enemiesDF[i].x + 5, enemiesDF[i].y + 12, 3, 4, TFT_DARKGREY);
-  tft.fillRect(enemiesDF[i].x + 8, enemiesDF[i].y + 12, 3, 4, TFT_DARKGREY);
+  tft.fillRect(enemiesDF[i].x + 5, enemiesDF[i].y + 12, 3, 4, bodyCol);
+  tft.fillRect(enemiesDF[i].x + 8, enemiesDF[i].y + 12, 3, 4, bodyCol);
   // Oči (červené)
   tft.drawPixel(enemiesDF[i].x + 6, enemiesDF[i].y + 1, TFT_RED);
   tft.drawPixel(enemiesDF[i].x + 9, enemiesDF[i].y + 1, TFT_RED);
@@ -2444,10 +2087,29 @@ void drawLevelHole() {
   if (!levelHoleVisible) return;
   int hx = SCREEN_WIDTH / 2 - 16;
   int hy = 22;
-  // Tmavý kruh/diera
-  tft.fillCircle(hx + 16, hy + 8, 12, TFT_BLACK);
-  tft.drawCircle(hx + 16, hy + 8, 12, 0x4208);
-  tft.drawCircle(hx + 16, hy + 8, 10, 0x2104);
+  // Pokémon štýl tunel - krajší s tieňmi a svetlom
+  // Vonkajší kameňový okraj
+  tft.fillCircle(hx + 16, hy + 8, 16, COLOR_STONE_DARK);
+  tft.drawCircle(hx + 16, hy + 8, 16, 0x2104);
+  tft.drawCircle(hx + 16, hy + 8, 15, COLOR_STONE_LIGHT);
+  
+  // Stredný tieň
+  tft.fillCircle(hx + 16, hy + 8, 13, 0x2104);
+  tft.fillCircle(hx + 16, hy + 8, 11, 0x1082);
+  
+  // Tmavá diera v strede
+  tft.fillCircle(hx + 16, hy + 8, 9, TFT_BLACK);
+  
+  // Svetelný odlesk vľavo hore
+  tft.fillCircle(hx + 12, hy + 5, 2, 0x4208);
+  
+  // Schody/textúra okolo tunelu
+  for (int i = 0; i < 4; i++) {
+    int angle = i * 90;
+    int rx = hx + 16 + cos(angle * PI / 180) * 14;
+    int ry = hy + 8 + sin(angle * PI / 180) * 14;
+    tft.fillRect(rx - 2, ry - 2, 4, 4, (i % 2) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  }
 }
 
 // Kresba tajnej diery (vľavo)
@@ -2728,22 +2390,42 @@ void resetPlayerDF(int startX, int startY) {
 }
 
 void drawCaveWalls() {
-  // Kamenné textúry na okrajoch
-  // Horný okraj
-  for (int x = 0; x < SCREEN_WIDTH; x += 8) {
-    tft.fillRect(x, 18, 6, 6, (x % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  // Pokémon štýl - hrubšie, realistickejšie steny
+  // Horný okraj - 3 rady kameňov
+  for (int row = 0; row < 3; row++) {
+    for (int x = 0; x < SCREEN_WIDTH; x += 10) {
+      uint16_t col = ((x / 10 + row) % 2 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT;
+      tft.fillRect(x, 18 + row * 8, 10, 8, col);
+      // Detaily - malé tmavé bodky
+      if (random(10) < 3) tft.drawPixel(x + random(8), 18 + row * 8 + random(6), 0x2104);
+    }
   }
-  // Dolný okraj
-  for (int x = 0; x < SCREEN_WIDTH; x += 8) {
-    tft.fillRect(x, SCREEN_HEIGHT - 8, 6, 6, (x % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  
+  // Dolný okraj - 3 rady kameňov
+  for (int row = 0; row < 3; row++) {
+    for (int x = 0; x < SCREEN_WIDTH; x += 10) {
+      uint16_t col = ((x / 10 + row) % 2 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT;
+      tft.fillRect(x, SCREEN_HEIGHT - 24 + row * 8, 10, 8, col);
+      if (random(10) < 3) tft.drawPixel(x + random(8), SCREEN_HEIGHT - 24 + row * 8 + random(6), 0x2104);
+    }
   }
-  // Ľavý okraj
-  for (int y = 18; y < SCREEN_HEIGHT; y += 8) {
-    tft.fillRect(4, y, 6, 6, (y % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  
+  // Ľavý okraj - 3 stĺpce kameňov
+  for (int col = 0; col < 3; col++) {
+    for (int y = 18; y < SCREEN_HEIGHT; y += 10) {
+      uint16_t colr = ((y / 10 + col) % 2 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT;
+      tft.fillRect(4 + col * 8, y, 8, 10, colr);
+      if (random(10) < 3) tft.drawPixel(4 + col * 8 + random(6), y + random(8), 0x2104);
+    }
   }
-  // Pravý okraj
-  for (int y = 18; y < SCREEN_HEIGHT; y += 8) {
-    tft.fillRect(SCREEN_WIDTH - 10, y, 6, 6, (y % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  
+  // Pravý okraj - 3 stĺpce kameňov
+  for (int col = 0; col < 3; col++) {
+    for (int y = 18; y < SCREEN_HEIGHT; y += 10) {
+      uint16_t colr = ((y / 10 + col) % 2 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT;
+      tft.fillRect(SCREEN_WIDTH - 28 + col * 8, y, 8, 10, colr);
+      if (random(10) < 3) tft.drawPixel(SCREEN_WIDTH - 28 + col * 8 + random(6), y + random(8), 0x2104);
+    }
   }
 }
 
@@ -2751,6 +2433,81 @@ void drawDungeonRoomBackground() {
   tft.fillScreen(TFT_LIGHTGREY);
   tft.fillRect(6, 20, SCREEN_WIDTH - 12, SCREEN_HEIGHT - 26, TFT_LIGHTGREY);
   drawCaveWalls();
+  
+  // Kresli random steny/miestnosti v leveli
+  for (int i = 0; i < MAX_DUNGEON_WALLS; i++) {
+    if (wallsDF[i].active) {
+      drawWall(i);
+    }
+  }
+}
+
+// Inicializuj random steny pre level
+void initRandomWalls(int level) {
+  // Reset všetkých stien
+  for (int i = 0; i < MAX_DUNGEON_WALLS; i++) {
+    wallsDF[i].active = false;
+  }
+  
+  // Pokémon štýl - vytvor 3-6 stien/miestnosti podľa levelu
+  int numWalls = 3 + (level % 4);
+  randomSeed(level * 137);  // Seed pre konzistentné levely
+  
+  for (int i = 0; i < numWalls && i < MAX_DUNGEON_WALLS; i++) {
+    wallsDF[i].active = true;
+    
+    // Random veľkosť a pozícia steny
+    wallsDF[i].w = 30 + random(50);
+    wallsDF[i].h = 30 + random(40);
+    
+    // Pozícia v hracej zóne (nie pri okrajoch)
+    wallsDF[i].x = 50 + random(SCREEN_WIDTH - 150);
+    wallsDF[i].y = 60 + random(SCREEN_HEIGHT - 140);
+    
+    // Zarovnaj na mriežku pre krajší vzhľad
+    wallsDF[i].x = (wallsDF[i].x / 20) * 20;
+    wallsDF[i].y = (wallsDF[i].y / 20) * 20;
+  }
+}
+
+// Kresli stenu
+void drawWall(int i) {
+  if (!wallsDF[i].active) return;
+  
+  // Pokémon štýl kamenná stena
+  int x = wallsDF[i].x;
+  int y = wallsDF[i].y;
+  int w = wallsDF[i].w;
+  int h = wallsDF[i].h;
+  
+  // Hlavné telo steny
+  for (int dy = 0; dy < h; dy += 8) {
+    for (int dx = 0; dx < w; dx += 8) {
+      uint16_t col = ((dx / 8 + dy / 8) % 2 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT;
+      tft.fillRect(x + dx, y + dy, 8, 8, col);
+      // Random detaily
+      if (random(10) < 2) tft.drawPixel(x + dx + random(6), y + dy + random(6), 0x2104);
+    }
+  }
+  
+  // Okraj steny - tmavší
+  tft.drawRect(x, y, w, h, 0x2104);
+}
+
+// Skontroluj kolíziu s ľubovoľným objektom a stenami
+bool checkWallCollision(int objX, int objY, int objW, int objH) {
+  for (int i = 0; i < MAX_DUNGEON_WALLS; i++) {
+    if (!wallsDF[i].active) continue;
+    
+    // AABB kolízia
+    if (objX < wallsDF[i].x + wallsDF[i].w &&
+        objX + objW > wallsDF[i].x &&
+        objY < wallsDF[i].y + wallsDF[i].h &&
+        objY + objH > wallsDF[i].y) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Zobrazenie zlatých mincí v HUD
@@ -2927,6 +2684,7 @@ void runDungeonGame() {
 void dungeonLevel1() {
   currentDungeonLevel = 1;
   // Setup
+  initRandomWalls(1);  // Random steny pre level 1
   drawDungeonRoomBackground();
   initTraps(2);  // 💀 len 2 pasce
   drawTraps();
@@ -3062,6 +2820,15 @@ void dungeonLevel1() {
     playerDF.x = constrain(playerDF.x, 8, SCREEN_WIDTH - DUNGEON_PLAYER_SIZE - 8);
     playerDF.y = constrain(playerDF.y, 22, SCREEN_HEIGHT - DUNGEON_PLAYER_SIZE - 8);
 
+    // 🧱 Kolízia hráča so stenami
+    if (checkWallCollision(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
+      // Vráť hráča späť
+      if (digitalRead(btnUpPin) == LOW) playerDF.y += PLAYER_SPEED;
+      if (digitalRead(btnDownPin) == LOW) playerDF.y -= PLAYER_SPEED;
+      if (digitalRead(btnLeftPin) == LOW) playerDF.x += PLAYER_SPEED;
+      if (digitalRead(btnRightPin) == LOW) playerDF.x -= PLAYER_SPEED;
+    }
+
     checkPlayerTrapContact();
 
     // pickup loot with JUMP
@@ -3160,6 +2927,7 @@ void dungeonLevel1() {
 // LEVEL 2: 3 nepriatelia, slabsi (hp=3 pre kazdeho), ty potrebujes 3 hity na kill (dizajn: my sme dali hp=3)
 void dungeonLevel2() {
   currentDungeonLevel = 2;
+  initRandomWalls(2);  // Random steny pre level 2
   drawDungeonRoomBackground();
   initTraps(4);  // 💀 len 4 pasce
   drawTraps();
@@ -3301,6 +3069,14 @@ void dungeonLevel2() {
     playerDF.x = constrain(playerDF.x, 8, SCREEN_WIDTH - DUNGEON_PLAYER_SIZE - 8);
     playerDF.y = constrain(playerDF.y, 22, SCREEN_HEIGHT - DUNGEON_PLAYER_SIZE - 8);
 
+    // 🧱 Kolízia hráča so stenami
+    if (checkWallCollision(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
+      if (digitalRead(btnUpPin) == LOW) playerDF.y += PLAYER_SPEED;
+      if (digitalRead(btnDownPin) == LOW) playerDF.y -= PLAYER_SPEED;
+      if (digitalRead(btnLeftPin) == LOW) playerDF.x += PLAYER_SPEED;
+      if (digitalRead(btnRightPin) == LOW) playerDF.x -= PLAYER_SPEED;
+    }
+
     if (digitalRead(btnJump) == LOW) {
       for (int i = 0; i < MAX_DUNGEON_LOOT; i++) applyLootToPlayer(i);
       checkChestCollision();  // zbieranie chests
@@ -3384,6 +3160,7 @@ void dungeonLevel2() {
 // LEVEL 3: Slightly harder (3 enemies, HP 3, attackDamage 1, faster move)
 void dungeonLevel3() {
   currentDungeonLevel = 3;
+  initRandomWalls(3);  // Random steny pre level 3
   drawDungeonRoomBackground();
   initTraps(6);  // 💀 6 pasci
   drawTraps();
@@ -3520,6 +3297,14 @@ void dungeonLevel3() {
     playerDF.x = constrain(playerDF.x, 8, SCREEN_WIDTH - DUNGEON_PLAYER_SIZE - 8);
     playerDF.y = constrain(playerDF.y, 22, SCREEN_HEIGHT - DUNGEON_PLAYER_SIZE - 8);
 
+    // 🧱 Kolízia hráča so stenami
+    if (checkWallCollision(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
+      if (digitalRead(btnUpPin) == LOW) playerDF.y += PLAYER_SPEED;
+      if (digitalRead(btnDownPin) == LOW) playerDF.y -= PLAYER_SPEED;
+      if (digitalRead(btnLeftPin) == LOW) playerDF.x += PLAYER_SPEED;
+      if (digitalRead(btnRightPin) == LOW) playerDF.x -= PLAYER_SPEED;
+    }
+
     if (digitalRead(btnJump) == LOW) {
       for (int i = 0; i < MAX_DUNGEON_LOOT; i++) applyLootToPlayer(i);
       checkChestCollision();  // zbieranie chests
@@ -3599,6 +3384,7 @@ void dungeonLevel3() {
 // LEVEL 4: silnejší nepriatelia (berú 1 srdiecko, hp 4)
 void dungeonLevel4() {
   currentDungeonLevel = 4;
+  initRandomWalls(4);  // Random steny pre level 4
   drawDungeonRoomBackground();
   initTraps(8);  // 💀 len 8 pasci
   drawTraps();
@@ -3738,6 +3524,14 @@ void dungeonLevel4() {
     playerDF.x = constrain(playerDF.x, 8, SCREEN_WIDTH - DUNGEON_PLAYER_SIZE - 8);
     playerDF.y = constrain(playerDF.y, 22, SCREEN_HEIGHT - DUNGEON_PLAYER_SIZE - 8);
 
+    // 🧱 Kolízia hráča so stenami
+    if (checkWallCollision(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
+      if (digitalRead(btnUpPin) == LOW) playerDF.y += PLAYER_SPEED;
+      if (digitalRead(btnDownPin) == LOW) playerDF.y -= PLAYER_SPEED;
+      if (digitalRead(btnLeftPin) == LOW) playerDF.x += PLAYER_SPEED;
+      if (digitalRead(btnRightPin) == LOW) playerDF.x -= PLAYER_SPEED;
+    }
+
     if (digitalRead(btnJump) == LOW) {
       for (int i = 0; i < MAX_DUNGEON_LOOT; i++) applyLootToPlayer(i);
       checkChestCollision();  // zbieranie chests
@@ -3817,6 +3611,7 @@ void dungeonLevel4() {
 // Žiadni nepriatelia, len trader v strede miestnosti
 void dungeonLevel5() {
   currentDungeonLevel = 5;
+  initRandomWalls(5);  // Random steny pre level 5
   drawDungeonRoomBackground();
   initTraps(0);  // žiadne pasce
   
@@ -3890,6 +3685,14 @@ void dungeonLevel5() {
     playerDF.x = constrain(playerDF.x, 8, SCREEN_WIDTH - DUNGEON_PLAYER_SIZE - 8);
     playerDF.y = constrain(playerDF.y, 22, SCREEN_HEIGHT - DUNGEON_PLAYER_SIZE - 8);
     
+    // 🧱 Kolízia hráča so stenami
+    if (checkWallCollision(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
+      if (digitalRead(btnUpPin) == LOW) playerDF.y += PLAYER_SPEED;
+      if (digitalRead(btnDownPin) == LOW) playerDF.y -= PLAYER_SPEED;
+      if (digitalRead(btnLeftPin) == LOW) playerDF.x += PLAYER_SPEED;
+      if (digitalRead(btnRightPin) == LOW) playerDF.x -= PLAYER_SPEED;
+    }
+    
     // Kolízia s traderom - otvor shop
     if (rectCollide(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE,
                     traderDF.x, traderDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
@@ -3941,6 +3744,7 @@ void dungeonLevel5() {
 // LEVEL 6: BOSS LEVEL (premenované z level 5)
 void dungeonLevel6() {
   currentDungeonLevel = 6;
+  initRandomWalls(6);  // Random steny pre boss level
   drawDungeonRoomBackground();
   initTraps(10);  // 10 pascí na scéne
   drawTraps();
@@ -4025,6 +3829,14 @@ void dungeonLevel6() {
 
     playerDF.x = constrain(playerDF.x, 8, SCREEN_WIDTH - DUNGEON_PLAYER_SIZE - 8);
     playerDF.y = constrain(playerDF.y, 22, SCREEN_HEIGHT - DUNGEON_PLAYER_SIZE - 8);
+
+    // 🧱 Kolízia hráča so stenami
+    if (checkWallCollision(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE)) {
+      if (digitalRead(btnUpPin) == LOW) playerDF.y += PLAYER_SPEED;
+      if (digitalRead(btnDownPin) == LOW) playerDF.y -= PLAYER_SPEED;
+      if (digitalRead(btnLeftPin) == LOW) playerDF.x += PLAYER_SPEED;
+      if (digitalRead(btnRightPin) == LOW) playerDF.x -= PLAYER_SPEED;
+    }
 
     // Útok a pasce
     if (digitalRead(btnSelect) == LOW) {
