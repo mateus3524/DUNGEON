@@ -214,6 +214,28 @@ bool levelHoleVisible = false;  // či je viditeľná diera do ďalšieho levelu
 bool secretHoleVisible = false;  // tajná diera po bossovi
 int currentDungeonLevel = 1;  // aktuálny level pre tracking
 
+// Fire animation (Level 1 only)
+#define MAX_FIRES 3
+struct Fire {
+  int x, y;
+  bool active;
+  unsigned long lastUpdate;
+};
+Fire firesDF[MAX_FIRES];
+
+// Precise erasing
+int lastPlayerX = 0, lastPlayerY = 0;
+int lastEnemyX[MAX_DUNGEON_ENEMIES];
+int lastEnemyY[MAX_DUNGEON_ENEMIES];
+
+// Boss defeat screen
+bool showingBossDefeat = false;
+unsigned long bossDefeatTime = 0;
+
+// Interactive secret gate
+bool secretGateActivated = false;
+int secretGateSize = 6;
+
 
 int birdX, birdY, birdVel;
 int pipeX[MAX_PIPES];
@@ -2294,7 +2316,15 @@ void drawPlayerDF() {
 }
 
 void erasePlayerDF() {
-  tft.fillRect(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE, TFT_LIGHTGREY);
+  // Precise erasing - only erase changed pixels
+  uint16_t bgColor = tft.color565(80, 75, 70);
+  
+  // Erase old position if it changed
+  if (lastPlayerX != playerDF.x || lastPlayerY != playerDF.y) {
+    tft.fillRect(lastPlayerX, lastPlayerY, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE, bgColor);
+    lastPlayerX = playerDF.x;
+    lastPlayerY = playerDF.y;
+  }
 }
 
 void playHitSound() {
@@ -2316,6 +2346,14 @@ void initTraps(int count) {
     trapsDF[i].y = random(marginY, marginY + areaH - TRAP_SIZE);
     trapsDF[i].active = true;
     trapsDF[i].lastHitTime = 0;  // reset cooldown
+  }
+}
+
+// Initialize enemy last positions for precise erasing
+void initEnemyPositions() {
+  for (int i = 0; i < MAX_DUNGEON_ENEMIES; i++) {
+    lastEnemyX[i] = enemiesDF[i].x;
+    lastEnemyY[i] = enemiesDF[i].y;
   }
 }
 
@@ -2404,10 +2442,19 @@ void drawEnemyDF(int i) {
 }
 
 void eraseEnemyDF(int i) {
-  tft.fillRect(enemiesDF[i].x, enemiesDF[i].y, DUNGEON_ENEMY_SIZE, DUNGEON_ENEMY_SIZE, TFT_LIGHTGREY);
-  int by = enemiesDF[i].y - 6;
-  if (by < 0) by = 0;
-  tft.fillRect(enemiesDF[i].x, by, DUNGEON_ENEMY_SIZE, 8, TFT_LIGHTGREY);
+  // Precise erasing - only erase changed pixels
+  uint16_t bgColor = tft.color565(80, 75, 70);
+  
+  // Erase old position if it changed
+  if (lastEnemyX[i] != enemiesDF[i].x || lastEnemyY[i] != enemiesDF[i].y) {
+    tft.fillRect(lastEnemyX[i], lastEnemyY[i], DUNGEON_ENEMY_SIZE, DUNGEON_ENEMY_SIZE, bgColor);
+    int by = lastEnemyY[i] - 6;
+    if (by < 0) by = 0;
+    tft.fillRect(lastEnemyX[i], by, DUNGEON_ENEMY_SIZE, 8, bgColor);
+    
+    lastEnemyX[i] = enemiesDF[i].x;
+    lastEnemyY[i] = enemiesDF[i].y;
+  }
 }
 
 void drawLootDF(int i) {
@@ -2455,10 +2502,23 @@ void drawSecretHole() {
   if (!secretHoleVisible) return;
   int hx = 20;
   int hy = SCREEN_HEIGHT / 2 - 12;
-  // Fialový/modrý portál
-  tft.fillCircle(hx + 12, hy + 12, 12, 0x801F);
-  tft.drawCircle(hx + 12, hy + 12, 12, TFT_MAGENTA);
-  tft.drawCircle(hx + 12, hy + 12, 10, 0xF81F);
+  
+  if (!secretGateActivated) {
+    // Draw small black ball (6px radius)
+    tft.fillCircle(hx + 12, hy + 12, secretGateSize, TFT_BLACK);
+    tft.drawCircle(hx + 12, hy + 12, secretGateSize, COLOR_STONE_DARK);
+  } else {
+    // Draw full gate with dark green portal
+    tft.fillRect(hx, hy, 30, 50, TFT_BLACK);
+    tft.drawRect(hx, hy, 30, 50, COLOR_STONE_LIGHT);
+    tft.drawRect(hx + 1, hy + 1, 28, 48, COLOR_STONE_DARK);
+    
+    // Dark green portal effect
+    for (int i = 0; i < 5; i++) {
+      uint16_t portalColor = tft.color565(0, 60 - i * 8, 0);
+      tft.drawRect(hx + 3 + i, hy + 3 + i, 24 - i * 2, 44 - i * 2, portalColor);
+    }
+  }
 }
 
 // Kresba tradera (NPC obchodník)
@@ -2520,11 +2580,84 @@ void applyLootToPlayer(int i) {
   eraseLootDF(i);
 }
 
+// Knockback effect on enemies
+void applyKnockback(int enemyIdx, int playerX, int playerY) {
+  if (!enemiesDF[enemyIdx].alive) return;
+  
+  int ex = enemiesDF[enemyIdx].x;
+  int ey = enemiesDF[enemyIdx].y;
+  
+  // Calculate direction from player to enemy
+  int dx = ex - playerX;
+  int dy = ey - playerY;
+  
+  // Normalize and apply knockback (15 pixels)
+  float dist = sqrt(dx * dx + dy * dy);
+  if (dist < 1) dist = 1;  // Avoid division by zero
+  
+  int knockbackDist = 15;
+  int newX = ex + (int)((dx / dist) * knockbackDist);
+  int newY = ey + (int)((dy / dist) * knockbackDist);
+  
+  // Check wall collisions before applying
+  int marginX = 12;
+  int marginY = 30;
+  if (newX < marginX) newX = marginX;
+  if (newX > SCREEN_WIDTH - marginX - DUNGEON_ENEMY_SIZE) newX = SCREEN_WIDTH - marginX - DUNGEON_ENEMY_SIZE;
+  if (newY < marginY) newY = marginY;
+  if (newY > SCREEN_HEIGHT - marginY - DUNGEON_ENEMY_SIZE) newY = SCREEN_HEIGHT - marginY - DUNGEON_ENEMY_SIZE;
+  
+  // Erase old position and update
+  eraseEnemyDF(enemyIdx);
+  enemiesDF[enemyIdx].x = newX;
+  enemiesDF[enemyIdx].y = newY;
+  lastEnemyX[enemyIdx] = newX;
+  lastEnemyY[enemyIdx] = newY;
+}
+
+// Sword swing effect
+void drawSwordSwing() {
+  if (!playerHasSword) return;
+  
+  int cx = playerDF.x + DUNGEON_PLAYER_SIZE / 2;
+  int cy = playerDF.y + DUNGEON_PLAYER_SIZE / 2;
+  int radius = 18;
+  
+  // Draw circular swing effect every 30 degrees
+  for (int angle = 0; angle < 360; angle += 30) {
+    float rad = angle * 3.14159 / 180.0;
+    int x = cx + (int)(radius * cos(rad));
+    int y = cy + (int)(radius * sin(rad));
+    
+    // Draw small arc segments
+    tft.drawPixel(x, y, TFT_WHITE);
+    tft.drawPixel(x + 1, y, COLOR_SWORD_GREY);
+    tft.drawPixel(x, y + 1, COLOR_SWORD_GREY);
+  }
+  
+  delay(100);
+  
+  // Erase swing effect
+  uint16_t bgColor = tft.color565(80, 75, 70);
+  for (int angle = 0; angle < 360; angle += 30) {
+    float rad = angle * 3.14159 / 180.0;
+    int x = cx + (int)(radius * cos(rad));
+    int y = cy + (int)(radius * sin(rad));
+    
+    tft.drawPixel(x, y, bgColor);
+    tft.drawPixel(x + 1, y, bgColor);
+    tft.drawPixel(x, y + 1, bgColor);
+  }
+}
+
 // Player attack
 void playerAttackCheck(int baseDamage) {
   unsigned long now = millis();
   if (now - playerDF.lastAttack < PLAYER_ATTACK_COOLDOWN) return;
   playerDF.lastAttack = now;
+
+  // Draw sword swing effect if player has sword
+  drawSwordSwing();
 
   int reach = 10;
   int ax = playerDF.x - reach;
@@ -2542,6 +2675,9 @@ void playerAttackCheck(int baseDamage) {
 
       // 💥 prehranie zvuku pri zásahu
       playHitSound();
+      
+      // Apply knockback effect
+      applyKnockback(i, playerDF.x, playerDF.y);
 
       if (enemiesDF[i].hp <= 0) {
         enemiesDF[i].alive = false;
@@ -2589,8 +2725,35 @@ bool checkSecretHoleCollision() {
   if (!secretHoleVisible) return false;
   int hx = 20;
   int hy = SCREEN_HEIGHT / 2 - 12;
+  
+  // Check if player is near (30px)
+  bool isNear = rectCollide(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE,
+                            hx - 30, hy - 30, 24 + 60, 24 + 60);
+  
+  // If near and btnSelect pressed, activate gate
+  if (isNear && digitalRead(btnSelect) == LOW && !secretGateActivated) {
+    secretGateActivated = true;
+    
+    // Animation: expand from small ball to full gate
+    for (int size = 6; size <= 25; size += 3) {
+      secretGateSize = size;
+      // Draw expanding circle
+      tft.fillCircle(hx + 12, hy + 12, size, TFT_BLACK);
+      uint16_t portalColor = tft.color565(0, 80, 0);
+      tft.drawCircle(hx + 12, hy + 12, size, portalColor);
+      delay(50);
+    }
+    
+    // Draw full gate after expansion
+    drawSecretHole();
+    delay(200);
+  }
+  
+  // Only allow entry if activated
+  if (!secretGateActivated) return false;
+  
   return rectCollide(playerDF.x, playerDF.y, DUNGEON_PLAYER_SIZE, DUNGEON_PLAYER_SIZE,
-                     hx, hy, 24, 24);
+                     hx, hy, 30, 50);
 }
 
 void updateEnemies() {
@@ -2711,10 +2874,65 @@ bool allEnemiesDead() {
   return true;
 }
 
+// Boss Defeat Screen
+void showBossDefeatScreen() {
+  showingBossDefeat = true;
+  bossDefeatTime = millis();
+  
+  // 1. Dark overlay
+  uint16_t overlayColor = tft.color565(0, 0, 0);
+  for (int alpha = 0; alpha < 150; alpha += 10) {
+    // Semi-transparent overlay effect
+    delay(20);
+  }
+  tft.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, overlayColor);
+  
+  // 2. Golden frame with "BOSS DEFEATED!" text
+  int frameX = SCREEN_WIDTH / 2 - 120;
+  int frameY = SCREEN_HEIGHT / 2 - 60;
+  int frameW = 240;
+  int frameH = 80;
+  
+  // Draw golden frame
+  tft.fillRect(frameX, frameY, frameW, frameH, TFT_BLACK);
+  tft.drawRect(frameX, frameY, frameW, frameH, TFT_YELLOW);
+  tft.drawRect(frameX + 2, frameY + 2, frameW - 4, frameH - 4, COLOR_GOLD);
+  tft.drawRect(frameX + 4, frameY + 4, frameW - 8, frameH - 8, TFT_YELLOW);
+  
+  // Draw text
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_YELLOW);
+  tft.setCursor(frameX + 20, frameY + 30);
+  tft.print("BOSS DEFEATED!");
+  
+  // 3. Animate 20 stars around frame
+  for (int i = 0; i < 20; i++) {
+    int starX = frameX + random(-30, frameW + 30);
+    int starY = frameY + random(-30, frameH + 30);
+    
+    // Draw star (5-pointed)
+    for (int s = 0; s < 5; s++) {
+      float angle = s * 72 * 3.14159 / 180.0;
+      int x1 = starX + (int)(6 * cos(angle));
+      int y1 = starY + (int)(6 * sin(angle));
+      tft.fillCircle(x1, y1, 2, TFT_YELLOW);
+    }
+    delay(50);
+  }
+  
+  // 4. Wait 2 seconds
+  delay(2000);
+  
+  // 5. Clear overlay and redraw room (will be redrawn by caller)
+  
+  showingBossDefeat = false;
+}
+
 // Reset player
 void resetPlayerDF(int startX, int startY) {
-  playerDF.x = startX;
-  playerDF.y = startY;
+  // ALWAYS spawn at bottom entrance, ignore parameters
+  playerDF.x = SCREEN_WIDTH / 2 - DUNGEON_PLAYER_SIZE / 2;
+  playerDF.y = SCREEN_HEIGHT - 80;
   // Only set HP if starting new game, otherwise keep current HP
   if (currentDungeonLevel == 1) {
     playerDF.hp = 5;
@@ -2725,37 +2943,182 @@ void resetPlayerDF(int startX, int startY) {
   playerDF.damageBoost = 0;
   playerDF.damageBoostUntil = 0;
   playerDF.shieldUntil = 0;
+  
+  // Initialize last position for precise erasing
+  lastPlayerX = playerDF.x;
+  lastPlayerY = playerDF.y;
+}
+
+// Draw entrance gate at bottom
+void drawEntranceGate() {
+  int gateX = SCREEN_WIDTH / 2 - 20;
+  int gateY = SCREEN_HEIGHT - 50;
+  int gateW = 40;
+  int gateH = 45;
+  
+  // Draw gate frame (dark brown/black)
+  tft.fillRect(gateX, gateY, gateW, gateH, TFT_BLACK);
+  tft.drawRect(gateX, gateY, gateW, gateH, COLOR_STONE_LIGHT);
+  tft.drawRect(gateX + 1, gateY + 1, gateW - 2, gateH - 2, COLOR_STONE_DARK);
+  
+  // Draw portal effect inside (dark green swirl)
+  for (int i = 0; i < 5; i++) {
+    uint16_t portalColor = tft.color565(0, 80 - i * 10, 0);
+    tft.drawRect(gateX + 3 + i, gateY + 3 + i, gateW - 6 - i * 2, gateH - 6 - i * 2, portalColor);
+  }
 }
 
 void drawCaveWalls() {
-  // Kamenné textúry na okrajoch
-  // Horný okraj
-  for (int x = 0; x < SCREEN_WIDTH; x += 8) {
-    tft.fillRect(x, 18, 6, 6, (x % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  // Pokemon Platinum style uneven walls with texture
+  // 5 shades of gray
+  uint16_t gray1 = 0x39E7;
+  uint16_t gray2 = 0x4208;
+  uint16_t gray3 = 0x4A69;
+  uint16_t gray4 = 0x2965;
+  uint16_t gray5 = 0x5ACB;
+  uint16_t grays[] = {gray1, gray2, gray3, gray4, gray5};
+  
+  // Top wall - uneven with variable thickness
+  for (int x = 0; x < SCREEN_WIDTH; x++) {
+    int thickness = 3 + (x % 19) % 3;  // 3-5 pixels
+    int protrusion = (x % 18 == 0) ? random(0, 3) : 0;  // Random protrusions every ~18 pixels
+    for (int t = 0; t < thickness + protrusion; t++) {
+      uint16_t color = grays[(x + t) % 5];
+      tft.drawPixel(x, 18 + t, color);
+    }
   }
-  // Dolný okraj
-  for (int x = 0; x < SCREEN_WIDTH; x += 8) {
-    tft.fillRect(x, SCREEN_HEIGHT - 8, 6, 6, (x % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  
+  // Bottom wall - uneven
+  for (int x = 0; x < SCREEN_WIDTH; x++) {
+    int thickness = 3 + (x % 17) % 3;
+    int protrusion = (x % 20 == 0) ? random(0, 3) : 0;
+    for (int t = 0; t < thickness + protrusion; t++) {
+      uint16_t color = grays[(x + t) % 5];
+      tft.drawPixel(x, SCREEN_HEIGHT - 8 - t, color);
+    }
   }
-  // Ľavý okraj
-  for (int y = 18; y < SCREEN_HEIGHT; y += 8) {
-    tft.fillRect(4, y, 6, 6, (y % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  
+  // Left wall - uneven
+  for (int y = 18; y < SCREEN_HEIGHT - 8; y++) {
+    int thickness = 3 + (y % 19) % 3;
+    int protrusion = (y % 21 == 0) ? random(0, 3) : 0;
+    for (int t = 0; t < thickness + protrusion; t++) {
+      uint16_t color = grays[(y + t) % 5];
+      tft.drawPixel(4 + t, y, color);
+    }
   }
-  // Pravý okraj
-  for (int y = 18; y < SCREEN_HEIGHT; y += 8) {
-    tft.fillRect(SCREEN_WIDTH - 10, y, 6, 6, (y % 16 == 0) ? COLOR_STONE_DARK : COLOR_STONE_LIGHT);
+  
+  // Right wall - uneven
+  for (int y = 18; y < SCREEN_HEIGHT - 8; y++) {
+    int thickness = 3 + (y % 18) % 3;
+    int protrusion = (y % 17 == 0) ? random(0, 3) : 0;
+    for (int t = 0; t < thickness + protrusion; t++) {
+      uint16_t color = grays[(y + t) % 5];
+      tft.drawPixel(SCREEN_WIDTH - 10 - t, y, color);
+    }
+  }
+  
+  // Add 12 random cracks/texture details
+  for (int i = 0; i < 12; i++) {
+    int crackX = random(10, SCREEN_WIDTH - 10);
+    int crackY = random(25, SCREEN_HEIGHT - 15);
+    int crackLen = random(3, 8);
+    uint16_t crackColor = gray4;  // Dark gray for cracks
+    
+    // Draw small crack
+    for (int j = 0; j < crackLen; j++) {
+      int dx = random(-1, 2);
+      int dy = random(-1, 2);
+      tft.drawPixel(crackX + dx, crackY + j + dy, crackColor);
+    }
+  }
+  }
+}
+
+// Fire animation functions (Level 1 only)
+void initFires() {
+  for (int i = 0; i < MAX_FIRES; i++) {
+    firesDF[i].active = false;
+  }
+  
+  // Place 3 fires at random positions near walls
+  for (int i = 0; i < MAX_FIRES; i++) {
+    firesDF[i].active = true;
+    firesDF[i].lastUpdate = 0;
+    
+    // Random position near walls but not on player spawn
+    int side = random(0, 4);  // 0=top, 1=bottom, 2=left, 3=right
+    if (side == 0) {  // Top
+      firesDF[i].x = random(30, SCREEN_WIDTH - 30);
+      firesDF[i].y = random(30, 50);
+    } else if (side == 1) {  // Bottom (avoid player spawn area)
+      firesDF[i].x = random(30, SCREEN_WIDTH - 30);
+      firesDF[i].y = random(SCREEN_HEIGHT - 150, SCREEN_HEIGHT - 50);
+    } else if (side == 2) {  // Left
+      firesDF[i].x = random(15, 40);
+      firesDF[i].y = random(50, SCREEN_HEIGHT - 50);
+    } else {  // Right
+      firesDF[i].x = random(SCREEN_WIDTH - 40, SCREEN_WIDTH - 15);
+      firesDF[i].y = random(50, SCREEN_HEIGHT - 50);
+    }
+  }
+}
+
+void drawFire(int idx) {
+  if (!firesDF[idx].active) return;
+  
+  int fx = firesDF[idx].x;
+  int fy = firesDF[idx].y;
+  int fireSize = 10;
+  
+  // Animated fire colors
+  uint16_t colors[] = {TFT_RED, TFT_ORANGE, TFT_YELLOW, 0xF800, 0xFD20};
+  int colorIdx = random(0, 5);
+  
+  // Draw flame (square shape with flickering)
+  for (int dy = 0; dy < fireSize; dy++) {
+    for (int dx = 0; dx < fireSize; dx++) {
+      if (random(0, 3) > 0) {  // Flickering effect
+        int cidx = (dy < 3) ? 2 : (dy < 6 ? 1 : 0);  // Yellow top, orange middle, red bottom
+        tft.drawPixel(fx + dx, fy + dy, colors[cidx]);
+      }
+    }
+  }
+  
+  // Smoke particles above flame (gray color)
+  uint16_t smokeColor = 0x5ACB;
+  for (int i = 0; i < 3; i++) {
+    int sx = fx + random(-2, fireSize + 2);
+    int sy = fy - random(5, 15);
+    if (random(0, 2) == 0) {
+      tft.drawPixel(sx, sy, smokeColor);
+    }
+  }
+}
+
+void updateFires() {
+  unsigned long now = millis();
+  for (int i = 0; i < MAX_FIRES; i++) {
+    if (!firesDF[i].active) continue;
+    
+    // Update every 100ms
+    if (now - firesDF[i].lastUpdate >= 100) {
+      firesDF[i].lastUpdate = now;
+      drawFire(i);
+    }
   }
 }
 
 void drawDungeonRoomBackground() {
-  tft.fillScreen(TFT_LIGHTGREY);
-  tft.fillRect(6, 20, SCREEN_WIDTH - 12, SCREEN_HEIGHT - 26, TFT_LIGHTGREY);
+  uint16_t darkBg = tft.color565(80, 75, 70);
+  tft.fillScreen(darkBg);
+  tft.fillRect(6, 20, SCREEN_WIDTH - 12, SCREEN_HEIGHT - 26, darkBg);
   drawCaveWalls();
 }
 
 // Zobrazenie zlatých mincí v HUD
 void drawGoldHUD() {
-  int gx = SCREEN_WIDTH / 2 - 40;
+  int gx = SCREEN_WIDTH - 100;  // Moved to top right
   int gy = 2;
   tft.fillRect(gx, gy, 80, 14, TFT_BLACK);
   tft.setTextColor(TFT_YELLOW);
@@ -2976,6 +3339,11 @@ void dungeonLevel1() {
   chestsDF[1].opened = false;
 
   levelHoleVisible = false;
+  
+  // Initialize fires (Level 1 only)
+  initFires();
+  
+  initEnemyPositions();
 
   // draw initial objects
   drawPlayerDF();
@@ -2984,6 +3352,7 @@ void dungeonLevel1() {
   for (int i = 0; i < MAX_DUNGEON_CHESTS; i++) drawChest(i);
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();  // Draw entrance gate at bottom
 
   unsigned long lastFrame = millis();
   while (true) {
@@ -2998,6 +3367,9 @@ void dungeonLevel1() {
       volumeLevel = mappedVol;
       if (dfReady) myDFPlayer.volume(volumeLevel);
     }
+    
+    // Update fires (Level 1 only)
+    updateFires();
 
 
 
@@ -3220,12 +3592,14 @@ void dungeonLevel2() {
 
   levelHoleVisible = false;
 
+  initEnemyPositions();
   drawPlayerDF();
   for (int i = 0; i < MAX_DUNGEON_ENEMIES; i++) drawEnemyDF(i);
   for (int i = 0; i < MAX_DUNGEON_LOOT; i++) drawLootDF(i);
   for (int i = 0; i < MAX_DUNGEON_CHESTS; i++) drawChest(i);
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
 
   unsigned long lastFrame = millis();
   while (true) {
@@ -3441,12 +3815,14 @@ void dungeonLevel3() {
 
   levelHoleVisible = false;
 
+  initEnemyPositions();
   drawPlayerDF();
   for (int i = 0; i < MAX_DUNGEON_ENEMIES; i++) drawEnemyDF(i);
   for (int i = 0; i < MAX_DUNGEON_LOOT; i++) drawLootDF(i);
   for (int i = 0; i < MAX_DUNGEON_CHESTS; i++) drawChest(i);
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
 
   unsigned long lastFrame = millis();
   while (true) {
@@ -3655,12 +4031,14 @@ void dungeonLevel4() {
 
   levelHoleVisible = false;
 
+  initEnemyPositions();
   drawPlayerDF();
   for (int i = 0; i < MAX_DUNGEON_ENEMIES; i++) drawEnemyDF(i);
   for (int i = 0; i < MAX_DUNGEON_LOOT; i++) drawLootDF(i);
   for (int i = 0; i < MAX_DUNGEON_CHESTS; i++) drawChest(i);
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
 
   unsigned long lastFrame = millis();
   while (true) {
@@ -3842,12 +4220,15 @@ void dungeonLevel5() {
   
   levelHoleVisible = true;  // diera hore je hneď viditeľná (môže pokračovať hneď)
   
+  initEnemyPositions();
+  
   // draw initial objects
   drawPlayerDF();
   drawTrader();
   drawLevelHole();
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
   
   // Info text
   tft.setTextColor(TFT_WHITE);
@@ -3968,10 +4349,12 @@ void dungeonLevel6() {
   enemiesDF[0].attackDamage = 2;  // Hráča zabije na 2-3 hity
   enemiesDF[0].hitCooldown = 2000;
 
+  initEnemyPositions();
   drawPlayerDF();
   drawEnemyDF(0);
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
 
   unsigned long lastFrame = millis();
 
@@ -4089,23 +4472,33 @@ void dungeonLevel6() {
     }
 
     if (enemiesDF[0].hp <= 0) {
-      // Boss porazený - zobraz dieru a tajnú dieru
+      // Boss defeated - show defeat screen
       levelHoleVisible = true;
       secretHoleVisible = true;
-      
-      tft.fillScreen(TFT_BLUE);
-      tft.setTextColor(TFT_WHITE);
-      tft.setTextSize(3);
-      tft.setCursor(60, 140);
-      tft.print("BOSS DEFEATED!");
       isItBossTime = false;
-      delay(2000);
       
-      // Vykresli znova miestnosť s dierami
+      // Show boss defeat screen
+      showBossDefeatScreen();
+      
+      // Redraw room after defeat screen
       drawDungeonRoomBackground();
-      resetPlayerDF(SCREEN_WIDTH / 2 - DUNGEON_PLAYER_SIZE / 2, SCREEN_HEIGHT / 2);
+      drawEntranceGate();
+      
+      // After defeat screen, show choice screen with two portals
+      drawPlayerDF();
+      drawHearts(playerDF.hp);
+      drawInventory();
+      drawGoldHUD();
       drawLevelHole();
       drawSecretHole();
+      
+      // Info text
+      tft.setTextColor(TFT_WHITE);
+      tft.setTextSize(1);
+      tft.setCursor(SCREEN_WIDTH / 2 - 60, 50);
+      tft.print("Top: Exit");
+      tft.setCursor(10, SCREEN_HEIGHT / 2);
+      tft.print("Left: ???");
       drawPlayerDF();
       drawHearts(playerDF.hp);
       drawInventory();
@@ -4185,6 +4578,7 @@ void runSecretLevel() {
   drawTrader();
   drawInventory();
   drawGoldHUD();
+  drawEntranceGate();
   
   // Tajný text
   tft.setTextColor(TFT_MAGENTA);
